@@ -1,0 +1,255 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'ashutoshs123445@gmail.com';
+    }
+
+    function isValidOwnerConfig(data) {
+      return data.keys().hasAll(['ownerUid', 'ownerName', 'publicKeyJwk', 'isOnline', 'lastSeen', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'ownerName', 'publicKeyJwk', 'isOnline', 'lastSeen', 'updatedAt'])
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.ownerUid == request.auth.uid
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && data.publicKeyJwk is string && data.publicKeyJwk.size() >= 10 && data.publicKeyJwk.size() <= 1200
+        && data.isOnline is bool
+        && data.lastSeen is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'publicKeyJwk', 'isOnline', 'lastSeen', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'publicKeyJwk', 'isOnline', 'lastSeen', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!data.keys().hasAny(['photoURL']) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.publicKeyJwk is string && data.publicKeyJwk.size() >= 10 && data.publicKeyJwk.size() <= 1200
+        && data.isOnline is bool
+        && data.lastSeen is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidThread(data) {
+      return data.keys().hasAll([
+          'visitorUid',
+          'visitorName',
+          'channel',
+          'visitorPublicKeyJwk',
+          'visitorWrappedKey',
+          'lastMessageType',
+          'unreadByOwner',
+          'unreadByVisitor',
+          'visitorTyping',
+          'ownerTyping',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'visitorUid',
+          'visitorName',
+          'visitorPhoto',
+          'channel',
+          'visitorPublicKeyJwk',
+          'visitorWrappedKey',
+          'ownerWrappedKey',
+          'passphraseWrappedKey',
+          'passphraseSalt',
+          'lastMessageType',
+          'unreadByOwner',
+          'unreadByVisitor',
+          'visitorTyping',
+          'ownerTyping',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.visitorUid is string && data.visitorUid.size() >= 1 && data.visitorUid.size() <= 128
+        && data.visitorName is string && data.visitorName.size() >= 1 && data.visitorName.size() <= 80
+        && (!data.keys().hasAny(['visitorPhoto']) || (data.visitorPhoto is string && data.visitorPhoto.size() <= 500))
+        && data.channel is string && data.channel in ['professional', 'personal']
+        && data.visitorPublicKeyJwk is string && data.visitorPublicKeyJwk.size() >= 10 && data.visitorPublicKeyJwk.size() <= 1200
+        && data.visitorWrappedKey is string && data.visitorWrappedKey.size() >= 10 && data.visitorWrappedKey.size() <= 1500
+        && (!data.keys().hasAny(['ownerWrappedKey']) || (data.ownerWrappedKey is string && data.ownerWrappedKey.size() <= 1500))
+        && (!data.keys().hasAny(['passphraseWrappedKey']) || (data.passphraseWrappedKey is string && data.passphraseWrappedKey.size() <= 1500))
+        && (!data.keys().hasAny(['passphraseSalt']) || (data.passphraseSalt is string && data.passphraseSalt.size() <= 128))
+        && data.lastMessageType is string && data.lastMessageType in ['none', 'text', 'image', 'audio']
+        && data.unreadByOwner is int && data.unreadByOwner >= 0 && data.unreadByOwner <= 10000
+        && data.unreadByVisitor is int && data.unreadByVisitor >= 0 && data.unreadByVisitor <= 10000
+        && data.visitorTyping is bool
+        && data.ownerTyping is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll([
+          'senderUid',
+          'senderName',
+          'msgType',
+          'ciphertext',
+          'iv',
+          'readByRecipient',
+          'deleted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'senderUid',
+          'senderName',
+          'msgType',
+          'ciphertext',
+          'iv',
+          'mimeType',
+          'durationSec',
+          'replyToId',
+          'replyToLabel',
+          'reactions',
+          'readByRecipient',
+          'deleted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.msgType is string && data.msgType in ['text', 'image', 'audio']
+        && data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 750000
+        && data.iv is string && data.iv.size() >= 8 && data.iv.size() <= 64
+        && (!data.keys().hasAny(['mimeType']) || (data.mimeType is string && data.mimeType.size() <= 80))
+        && (!data.keys().hasAny(['durationSec']) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 120))
+        && (!data.keys().hasAny(['replyToId']) || (data.replyToId is string && data.replyToId.size() <= 128))
+        && (!data.keys().hasAny(['replyToLabel']) || (data.replyToLabel is string && data.replyToLabel.size() <= 80))
+        && (!data.keys().hasAny(['reactions']) || (data.reactions is map && data.reactions.keys().size() <= 20))
+        && data.readByRecipient is bool
+        && data.deleted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isThreadMember(threadId) {
+      let threadData = get(/databases/$(database)/documents/threads/$(threadId)).data;
+      return isSignedIn() && (threadData.visitorUid == request.auth.uid || isAdmin());
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /ownerConfig/{docId} {
+      allow get: if isSignedIn() && docId == 'encryption';
+      allow create, update: if isAdmin()
+        && docId == 'encryption'
+        && isValidOwnerConfig(incoming())
+        && incoming().lastSeen == request.time
+        && incoming().updatedAt == request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().lastSeen == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'publicKeyJwk', 'isOnline', 'lastSeen', 'updatedAt'])
+        && incoming().lastSeen == request.time
+        && incoming().updatedAt == request.time;
+    }
+
+    match /threads/{threadId} {
+      allow get: if isSignedIn()
+        && isValidId(threadId)
+        && (existing().visitorUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.visitorUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidThread(incoming())
+        && incoming().visitorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidThread(incoming())
+        && incoming().visitorUid == existing().visitorUid
+        && incoming().channel == existing().channel
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().visitorUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'visitorName', 'visitorPhoto', 'visitorPublicKeyJwk', 'visitorWrappedKey', 'ownerWrappedKey',
+            'passphraseWrappedKey', 'passphraseSalt', 'lastMessageType', 'unreadByOwner', 'unreadByVisitor',
+            'visitorTyping', 'updatedAt'
+          ]))
+          ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'ownerWrappedKey', 'passphraseWrappedKey', 'passphraseSalt', 'lastMessageType',
+            'unreadByOwner', 'unreadByVisitor', 'ownerTyping', 'updatedAt'
+          ]))
+        );
+
+      match /messages/{messageId} {
+        allow get: if isValidId(threadId) && isValidId(messageId) && isThreadMember(threadId);
+        allow list: if isValidId(threadId) && isThreadMember(threadId);
+        allow create: if isVerifiedUser()
+          && isValidId(threadId)
+          && isValidId(messageId)
+          && isThreadMember(threadId)
+          && isValidMessage(incoming())
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(threadId)
+          && isValidId(messageId)
+          && isThreadMember(threadId)
+          && isValidMessage(incoming())
+          && incoming().senderUid == existing().senderUid
+          && incoming().msgType == existing().msgType
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (existing().senderUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ciphertext', 'iv', 'deleted', 'reactions', 'updatedAt'
+            ]))
+            ||
+            (existing().senderUid != request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+              'readByRecipient', 'reactions', 'updatedAt'
+            ]))
+            ||
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+              'deleted', 'readByRecipient', 'reactions', 'updatedAt'
+            ]))
+          );
+      }
+    }
+  }
+}

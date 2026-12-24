@@ -1,0 +1,120 @@
+{
+  "entities": {
+    "OwnerEncryptionConfig": {
+      "title": "OwnerEncryptionConfig",
+      "description": "Public ECDH key published by the portfolio owner for end-to-end encrypted thread key exchange.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "publicKeyJwk": { "type": "string", "minLength": 10, "maxLength": 1200 },
+        "isOnline": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "ownerName", "publicKeyJwk", "isOnline", "lastSeen", "updatedAt"]
+    },
+    "UserChatProfile": {
+      "title": "UserChatProfile",
+      "description": "Public-safe chat identity and presence metadata for a signed-in participant (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "publicKeyJwk": { "type": "string", "minLength": 10, "maxLength": 1200 },
+        "isOnline": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "publicKeyJwk", "isOnline", "lastSeen", "updatedAt"]
+    },
+    "EncryptedThread": {
+      "title": "EncryptedThread",
+      "description": "Direct encrypted conversation thread between a signed-in visitor and Ashutosh Singh.",
+      "type": "object",
+      "properties": {
+        "visitorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "visitorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "visitorPhoto": { "type": "string", "maxLength": 500 },
+        "channel": { "type": "string", "enum": ["professional", "personal"] },
+        "visitorPublicKeyJwk": { "type": "string", "minLength": 10, "maxLength": 1200 },
+        "visitorWrappedKey": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "ownerWrappedKey": { "type": "string", "maxLength": 1500 },
+        "passphraseWrappedKey": { "type": "string", "maxLength": 1500 },
+        "passphraseSalt": { "type": "string", "maxLength": 128 },
+        "lastMessageType": { "type": "string", "enum": ["none", "text", "image", "audio"] },
+        "unreadByOwner": { "type": "number" },
+        "unreadByVisitor": { "type": "number" },
+        "visitorTyping": { "type": "boolean" },
+        "ownerTyping": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "visitorUid",
+        "visitorName",
+        "channel",
+        "visitorPublicKeyJwk",
+        "visitorWrappedKey",
+        "lastMessageType",
+        "unreadByOwner",
+        "unreadByVisitor",
+        "visitorTyping",
+        "ownerTyping",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EncryptedMessage": {
+      "title": "EncryptedMessage",
+      "description": "AES-256-GCM encrypted text, photo, or voice note inside a thread.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "msgType": { "type": "string", "enum": ["text", "image", "audio"] },
+        "ciphertext": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "iv": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "durationSec": { "type": "number" },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToLabel": { "type": "string", "maxLength": 80 },
+        "reactions": { "type": "object" },
+        "readByRecipient": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "senderUid",
+        "senderName",
+        "msgType",
+        "ciphertext",
+        "iv",
+        "readByRecipient",
+        "deleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/ownerConfig/{docId}": {
+      "schema": { "$ref": "#/entities/OwnerEncryptionConfig" },
+      "description": "Stores owner ECDH public key and online presence status."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserChatProfile" },
+      "description": "Chat presence and ECDH public key per user without PII."
+    },
+    "/threads/{threadId}": {
+      "schema": { "$ref": "#/entities/EncryptedThread" },
+      "description": "Conversation threads scoped strictly to visitorUid and admin."
+    },
+    "/threads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/EncryptedMessage" },
+      "description": "E2E encrypted messages, photos, and voice notes within a thread."
+    }
+  }
+}
