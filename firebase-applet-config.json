@@ -1,12 +1,10 @@
 {
-  "projectId": "unified-outrider-5k4jk",
-  "appId": "1:1096844459495:web:c4e3e0f468d95610b19142",
-  "apiKey": "AIzaSyDrm_FpLVawxOzPs96JZ8qSt6Qc5mOduzE",
-  "authDomain": "unified-outrider-5k4jk.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-36faed9d-c92b-4fb7-8055-04786271a86f",
-  "storageBucket": "unified-outrider-5k4jk.firebasestorage.app",
-  "messagingSenderId": "1096844459495",
-  "measurementId": "",
-  "oAuthClientId": "1096844459495-a1j7go92aii5k07tp4147s1il635qnm2.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "projectId": "ashutoshsingh-online",
+  "appId": "1:718304299133:web:747e1f358636c005b50914",
+  "apiKey": "AIzaSyDQ_8-11JVd6PuDjnOEds6Xm-GnMLKkUsU",
+  "authDomain": "ashutoshsingh-online.firebaseapp.com",
+  "firestoreDatabaseId": "",
+  "storageBucket": "ashutoshsingh-online.firebasestorage.app",
+  "messagingSenderId": "718304299133",
+  "measurementId": "G-0J9GTWNSS0"
 }

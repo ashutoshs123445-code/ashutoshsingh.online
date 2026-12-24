@@ -64,6 +64,7 @@ import {
   auth,
   completeRedirectSignIn,
   db,
+  FIREBASE_PROJECT_ID,
   handleFirestoreError,
   OperationType,
   signInWithGoogle,
@@ -1184,7 +1185,7 @@ export function ResponseMessenger() {
       if (code === 'auth/unauthorized-domain') {
         const host = window.location.hostname || 'this domain';
         setErrorNotice(
-          `Domain "${host}" is not authorized in Firebase Authentication yet. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains (Project: unified-outrider-5k4jk).`
+          `Domain "${host}" is not authorized in Firebase Authentication yet. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains (Project: ${FIREBASE_PROJECT_ID}).`
         );
       } else {
         setErrorNotice(
@@ -1320,7 +1321,7 @@ export function ResponseMessenger() {
                   <p>{errorNotice}</p>
                   {errorNotice.includes('Authorized domains') && (
                     <a
-                      href="https://console.firebase.google.com/project/unified-outrider-5k4jk/authentication/settings"
+                      href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-block font-semibold text-[#0b8ea6] underline"
