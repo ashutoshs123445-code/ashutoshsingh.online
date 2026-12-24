@@ -1,3 +1,10 @@
+import djpsImg from '../assets/images/project_djps_portal_1798115825003.jpg';
+import dostifyImg from '../assets/images/project_dostify_campus_1798115821995.jpg';
+import faceImg from '../assets/images/project_face_recognition_1798115822081.jpg';
+import fluxImg from '../assets/images/project_flux_hub_1798115821235.jpg';
+import jarvisImg from '../assets/images/project_jarvis_ai_1798115821130.jpg';
+import novaImg from '../assets/images/project_nova_gesture_1798115821561.jpg';
+
 export type ProjectCategory = 'all' | 'ai-vision' | 'web-campus';
 
 export interface ProjectItem {
@@ -37,7 +44,7 @@ export const PROFILE = {
   fullName: 'Ashutosh Singh',
   role: 'B.Tech Student — Artificial Intelligence',
   lede: 'I build things at the intersection of code and curiosity — from a live school website used by real students, to my own path into AI, one problem solved at a time.',
-  portraitUrl: '/images/ashutosh-portrait.jpg',
+  portraitUrl: './images/ashutosh-portrait.jpg',
   email: 'ashutoshs123445@gmail.com',
   phoneHref: 'tel:+919336543886',
   phoneDisplay: '+91 93365 43886',
@@ -78,7 +85,7 @@ export const PROJECTS: ProjectItem[] = [
       'Admissions, notices, NCERT e-books, and CBSE papers directory',
       'Launched end-to-end in production on djps.in',
     ],
-    image: '/src/assets/images/project_djps_portal_1798115825003.jpg',
+    image: djpsImg,
     imageAlt: 'Divya Jyoti Public School live website preview',
   },
   {
@@ -98,7 +105,7 @@ export const PROJECTS: ProjectItem[] = [
       'Smart app and website redirection workflows',
       'Interactive 3D holographic assistant core',
     ],
-    image: '/src/assets/images/project_jarvis_ai_1798115821130.jpg',
+    image: jarvisImg,
     imageAlt: 'J.A.R.V.I.S. AI live website preview',
   },
   {
@@ -118,7 +125,7 @@ export const PROJECTS: ProjectItem[] = [
       'Gesture-controlled multimodal AI interactions',
       'Responsive visual overlay feedback',
     ],
-    image: '/src/assets/images/project_nova_gesture_1798115821561.jpg',
+    image: novaImg,
     imageAlt: 'NOVA Gesture AI live website preview',
   },
   {
@@ -138,7 +145,7 @@ export const PROJECTS: ProjectItem[] = [
       'Dedicated Add Material and Admin Access workflows',
       'Live production academic directory',
     ],
-    image: '/src/assets/images/project_flux_hub_1798115821235.jpg',
+    image: fluxImg,
     imageAlt: 'FLUX Academic Hub live website preview',
   },
   {
@@ -158,7 +165,7 @@ export const PROJECTS: ProjectItem[] = [
       'Campus-centric community modes and interactive UI',
       'Live production deployment',
     ],
-    image: '/src/assets/images/project_dostify_campus_1798115821995.jpg',
+    image: dostifyImg,
     imageAlt: 'Dostify live website preview',
   },
   {
@@ -178,7 +185,7 @@ export const PROJECTS: ProjectItem[] = [
       'Phone Sign-In and biometric authentication',
       'Dedicated Admin Dashboard for access oversight',
     ],
-    image: '/src/assets/images/project_face_recognition_1798115822081.jpg',
+    image: faceImg,
     imageAlt: 'Face Recognition System live website preview',
   },
 ];
