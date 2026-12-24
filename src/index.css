@@ -93,11 +93,22 @@ body {
   letter-spacing: 0.01em;
 }
 
+section[id],
+header[id] {
+  scroll-margin-top: 90px;
+}
+
 .liquid-nav a:hover,
-.liquid-nav a:focus-visible {
+.liquid-nav a:focus-visible,
+.liquid-nav a.nav-active {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.44);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.75) inset;
+  background: rgba(255, 255, 255, 0.56);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.85) inset;
+}
+
+.liquid-nav a.nav-active {
+  color: var(--cyan);
+  font-weight: 600;
 }
 
 .liquid-nav a:focus-visible {

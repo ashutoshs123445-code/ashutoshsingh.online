@@ -62,6 +62,7 @@ import {
 } from '../lib/e2eCrypto';
 import {
   auth,
+  completeRedirectSignIn,
   db,
   handleFirestoreError,
   OperationType,
@@ -332,9 +333,10 @@ export function ResponseMessenger() {
 
   const activeAesKey = activeThreadId ? unlockedKeys[activeThreadId] : undefined;
 
-  // Test Firestore connection once on mount
+  // Test Firestore connection and finalize any redirect login once on mount
   useEffect(() => {
     void testConnection();
+    void completeRedirectSignIn();
   }, []);
 
   // Auth state listener + local ECDH keypair setup
@@ -1175,11 +1177,22 @@ export function ResponseMessenger() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setErrorNotice(
-        err instanceof Error
-          ? err.message
-          : 'Google Sign-In was cancelled or failed.'
-      );
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = window.location.hostname || 'this domain';
+        setErrorNotice(
+          `Domain "${host}" is not authorized in Firebase Authentication yet. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains (Project: unified-outrider-5k4jk).`
+        );
+      } else {
+        setErrorNotice(
+          err instanceof Error
+            ? err.message
+            : 'Google Sign-In was cancelled or failed.'
+        );
+      }
     } finally {
       setAuthLoading(false);
     }
@@ -1247,7 +1260,7 @@ export function ResponseMessenger() {
   return (
     <section
       id="response"
-      className="relative z-[2] mx-auto max-w-[1160px] px-7 py-24 max-[640px]:px-5"
+      className="relative z-[2] mx-auto max-w-[1160px] scroll-mt-24 px-7 py-24 max-[640px]:px-5"
     >
       <div className="mb-10 flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -1303,7 +1316,19 @@ export function ResponseMessenger() {
                 </button>
               </div>
               {errorNotice && (
-                <p className="mt-3 text-xs font-medium text-rose-700">{errorNotice}</p>
+                <div className="mt-3 space-y-1.5 text-xs font-medium text-rose-700">
+                  <p>{errorNotice}</p>
+                  {errorNotice.includes('Authorized domains') && (
+                    <a
+                      href="https://console.firebase.google.com/project/unified-outrider-5k4jk/authentication/settings"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block font-semibold text-[#0b8ea6] underline"
+                    >
+                      Open Firebase Authorized Domains →
+                    </a>
+                  )}
+                </div>
               )}
             </div>
 
