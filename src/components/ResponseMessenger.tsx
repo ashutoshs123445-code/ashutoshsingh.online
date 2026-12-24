@@ -291,6 +291,7 @@ export function ResponseMessenger() {
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<number | null>(null);
   const recordStartRef = useRef<number>(0);
@@ -646,15 +647,18 @@ export function ResponseMessenger() {
   useEffect(() => {
     if (!user || !activeThread) return;
 
+    const isSelfThread = activeThread.visitorUid === user.uid;
     const unreadIncoming = rawMessages.filter(
       (m) =>
         m.senderUid !== user.uid &&
         !m.readByRecipient &&
         !markReadInFlightRef.current.has(m.id)
     );
-    const needsThreadReset = isOwner
-      ? activeThread.unreadByOwner > 0
-      : activeThread.unreadByVisitor > 0;
+    const needsThreadReset = isSelfThread
+      ? activeThread.unreadByOwner > 0 || activeThread.unreadByVisitor > 0
+      : isOwner
+        ? activeThread.unreadByOwner > 0
+        : activeThread.unreadByVisitor > 0;
 
     if (unreadIncoming.length === 0 && !needsThreadReset) return;
 
@@ -672,7 +676,11 @@ export function ResponseMessenger() {
         }
         if (needsThreadReset) {
           await updateDoc(doc(db, 'threads', activeThread.id), {
-            ...(isOwner ? { unreadByOwner: 0 } : { unreadByVisitor: 0 }),
+            ...(isSelfThread
+              ? { unreadByOwner: 0, unreadByVisitor: 0 }
+              : isOwner
+                ? { unreadByOwner: 0 }
+                : { unreadByVisitor: 0 }),
             updatedAt: serverTimestamp(),
           });
         }
@@ -699,7 +707,7 @@ export function ResponseMessenger() {
     };
   }, [showSecurityModal, identity, isOwner, activeThread, ownerConfig]);
 
-  // Ensure thread & AES key exist before sending
+  // Ensure thread & AES key exist before sending (also lets owner start a Saved Notes / Self-Test thread)
   const ensureThreadAndKey = useCallback(async (): Promise<{
     threadId: string;
     aesKey: CryptoKey;
@@ -708,18 +716,21 @@ export function ResponseMessenger() {
       throw new Error('Please sign in with a verified Google account first.');
     }
 
-    if (isOwner) {
-      if (!activeThread || !activeAesKey) {
+    if (isOwner && activeThread) {
+      if (!activeAesKey) {
         throw new Error(
-          'Select an unlocked visitor conversation before sending a message.'
+          'Unlock this visitor thread with the shared passphrase first.'
         );
       }
       return { threadId: activeThread.id, aesKey: activeAesKey };
     }
 
     const threadId = `${user.uid}_${activeChannel}`;
-    if (activeThread && activeAesKey) {
-      return { threadId, aesKey: activeAesKey };
+    const existingSelfThread = threads.find((t) => t.id === threadId);
+    const existingSelfKey = unlockedKeys[threadId];
+    if (existingSelfThread && existingSelfKey) {
+      if (isOwner) setOwnerSelectedThreadId(threadId);
+      return { threadId, aesKey: existingSelfKey };
     }
 
     // Create new thread with fresh AES-256-GCM key
@@ -732,7 +743,11 @@ export function ResponseMessenger() {
 
     const threadPayload: Record<string, unknown> = {
       visitorUid: user.uid,
-      visitorName: (user.displayName || user.email || 'Visitor').slice(0, 80),
+      visitorName: (
+        isOwner
+          ? `${PROFILE.fullName} (Self Notes)`
+          : user.displayName || user.email || 'Visitor'
+      ).slice(0, 80),
       channel: activeChannel,
       visitorPublicKeyJwk: identity.publicKeyJwkString,
       visitorWrappedKey,
@@ -749,22 +764,39 @@ export function ResponseMessenger() {
       threadPayload.visitorPhoto = user.photoURL;
     }
 
-    if (ownerConfig?.publicKeyJwk) {
+    const ownerPubJwk = isOwner
+      ? identity.publicKeyJwkString
+      : ownerConfig?.publicKeyJwk;
+
+    if (ownerPubJwk) {
       threadPayload.ownerWrappedKey = await wrapAesKeyWithEcdh(
         aesKey,
         identity.privateKey,
-        ownerConfig.publicKeyJwk
+        ownerPubJwk
       );
     }
 
     try {
       await setDoc(doc(db, 'threads', threadId), threadPayload);
       setUnlockedKeys((prev) => ({ ...prev, [threadId]: aesKey }));
+      if (isOwner) {
+        setOwnerSelectedThreadId(threadId);
+      }
       return { threadId, aesKey };
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `threads/${threadId}`);
     }
-  }, [user, identity, isOwner, activeThread, activeAesKey, activeChannel, ownerConfig]);
+  }, [
+    user,
+    identity,
+    isOwner,
+    activeThread,
+    activeAesKey,
+    activeChannel,
+    ownerConfig,
+    threads,
+    unlockedKeys,
+  ]);
 
   // Debounced typing indicator (never fires on every keystroke)
   const updateTypingState = useCallback(
@@ -855,11 +887,14 @@ export function ResponseMessenger() {
         msgPayload
       );
 
+      const isSelfThread = threadId.startsWith(`${user.uid}_`) && isOwner;
       await updateDoc(doc(db, 'threads', threadId), {
         lastMessageType: msgType,
-        ...(isOwner
-          ? { unreadByVisitor: increment(1), ownerTyping: false }
-          : { unreadByOwner: increment(1), visitorTyping: false }),
+        ...(isSelfThread
+          ? { unreadByOwner: 0, unreadByVisitor: 0, ownerTyping: false }
+          : isOwner
+            ? { unreadByVisitor: increment(1), ownerTyping: false }
+            : { unreadByOwner: increment(1), visitorTyping: false }),
         updatedAt: serverTimestamp(),
       });
 
@@ -927,6 +962,8 @@ export function ResponseMessenger() {
     mediaRecorderRef.current = null;
 
     if (!recorder) {
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
       setRecording(false);
       setRecordSeconds(0);
       return;
@@ -936,33 +973,70 @@ export function ResponseMessenger() {
       recorder.ondataavailable = null;
       recorder.onstop = null;
       audioChunksRef.current = [];
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
     }
 
     if (recorder.state !== 'inactive') {
-      recorder.stop();
+      try {
+        recorder.stop();
+      } catch {
+        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+      }
+    } else if (shouldSend) {
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
     }
-    recorder.stream.getTracks().forEach((track) => track.stop());
     setRecording(false);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) {
+        window.clearInterval(recordTimerRef.current);
+      }
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
+
   const handleStartRecording = async () => {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setErrorNotice('Voice recording is not supported in this browser.');
+    if (
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setErrorNotice(
+        'Voice recording is not supported in this browser. Make sure you opened the site over HTTPS.'
+      );
       return;
     }
     setErrorNotice(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/mp4')
-          ? 'audio/mp4'
-          : 'audio/webm';
+      mediaStreamRef.current = stream;
 
-      const recorder = new MediaRecorder(stream, {
-        mimeType: preferredMime,
-        audioBitsPerSecond: 32000,
-      });
+      const mimeCandidates = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+      ];
+      const supportedMime =
+        typeof MediaRecorder.isTypeSupported === 'function'
+          ? mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m))
+          : undefined;
+
+      let recorder: MediaRecorder;
+      try {
+        recorder = supportedMime
+          ? new MediaRecorder(stream, {
+              mimeType: supportedMime,
+              audioBitsPerSecond: 32000,
+            })
+          : new MediaRecorder(stream);
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
 
       audioChunksRef.current = [];
       recordStartRef.current = Date.now();
@@ -976,24 +1050,29 @@ export function ResponseMessenger() {
       };
 
       recorder.onstop = async () => {
-        const blob = new Blob(audioChunksRef.current, {
-          type: preferredMime,
-        });
+        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+
+        const actualMime = recorder.mimeType || supportedMime || 'audio/webm';
+        const blob = new Blob(audioChunksRef.current, { type: actualMime });
         audioChunksRef.current = [];
         const elapsed = Math.max(
           1,
           Math.round((Date.now() - recordStartRef.current) / 1000)
         );
         setRecordSeconds(0);
-        if (blob.size < 256) return;
+        if (blob.size < 128) {
+          setErrorNotice('Voice note was too short — hold/record for at least 1 second.');
+          return;
+        }
         try {
           const base64 = await blobToBase64(blob);
           const payload: DecryptedAudioPayload = {
             base64,
-            mimeType: preferredMime,
+            mimeType: actualMime,
           };
           await sendEncryptedMessage('audio', JSON.stringify(payload), {
-            mimeType: preferredMime,
+            mimeType: actualMime,
             durationSec: Math.min(MAX_VOICE_SECONDS, elapsed),
           });
         } catch (err) {
@@ -1004,7 +1083,7 @@ export function ResponseMessenger() {
       };
 
       mediaRecorderRef.current = recorder;
-      recorder.start();
+      recorder.start(250);
 
       recordTimerRef.current = window.setInterval(() => {
         const secs = Math.floor((Date.now() - recordStartRef.current) / 1000);
@@ -1013,10 +1092,26 @@ export function ResponseMessenger() {
           stopRecordingInternal(true);
         }
       }, 300);
-    } catch {
-      setErrorNotice(
-        'Microphone access was denied. Enable mic permissions to record encrypted voice notes.'
-      );
+    } catch (err) {
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+      const errName =
+        typeof err === 'object' && err !== null && 'name' in err
+          ? String((err as { name?: unknown }).name)
+          : '';
+      if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        setErrorNotice('No microphone was detected on this device.');
+      } else if (errName === 'NotAllowedError' || errName === 'SecurityError') {
+        setErrorNotice(
+          'Microphone permission blocked. Allow Microphone access in your browser site settings and try again.'
+        );
+      } else {
+        setErrorNotice(
+          err instanceof Error
+            ? `Unable to start microphone: ${err.message}`
+            : 'Microphone access failed. Enable mic permissions to record voice notes.'
+        );
+      }
       setRecording(false);
     }
   };
@@ -1229,13 +1324,13 @@ export function ResponseMessenger() {
     : false;
 
   const peerTitle = isOwner
-    ? activeThread?.visitorName || 'Select a conversation'
+    ? activeThread?.visitorName || `${PROFILE.fullName} (Self Notes)`
     : PROFILE.fullName;
 
   const peerSubtitle = isOwner
     ? activeThread
       ? `${activeThread.channel === 'professional' ? 'Professional' : 'Personal'} Channel · E2E Encrypted`
-      : 'Inbox'
+      : 'Type or tap mic to test E2E chat'
     : peerIsTyping
       ? 'typing…'
       : formatLastSeen(ownerConfig?.lastSeen, ownerConfig?.isOnline);
@@ -1258,10 +1353,12 @@ export function ResponseMessenger() {
     !activeAesKey &&
     !activeThread?.passphraseWrappedKey;
 
+  const composerLocked = sending || Boolean(activeThread && !activeAesKey);
+
   return (
     <section
       id="response"
-      className="relative z-[2] mx-auto max-w-[1160px] scroll-mt-24 px-7 py-24 max-[640px]:px-5"
+      className="relative z-[2] mx-auto max-w-[1160px] scroll-mt-24 px-4 pt-20 pb-16 sm:px-7 sm:py-24"
     >
       <div className="mb-10 flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -1355,24 +1452,24 @@ export function ResponseMessenger() {
             </div>
           </div>
         ) : (
-          <div className="grid min-h-[580px] md:grid-cols-[290px_1fr]">
+          <div className="grid md:h-[600px] md:grid-cols-[290px_1fr]">
             {/* Left Sidebar: Channel Switcher (Visitor) or Thread Inbox (Owner) */}
-            <aside className="flex flex-col border-b border-white/55 bg-white/30 backdrop-blur-md md:border-r md:border-b-0">
-              <div className="flex items-center justify-between gap-3 border-b border-white/55 px-4 py-3.5">
+            <aside className="flex flex-col border-b border-white/55 bg-white/30 backdrop-blur-md md:min-h-0 md:border-r md:border-b-0">
+              <div className="flex items-center justify-between gap-2 border-b border-white/55 px-3.5 py-2.5 sm:px-4 sm:py-3.5">
                 <div className="flex min-w-0 items-center gap-2.5">
                   {user.photoURL ? (
                     <img
                       src={user.photoURL}
                       alt={user.displayName || 'User'}
-                      className="h-9 w-9 rounded-full border border-white/80 object-cover"
+                      className="h-8 w-8 rounded-full border border-white/80 object-cover sm:h-9 sm:w-9"
                     />
                   ) : (
-                    <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0b8ea6]/15 font-bold text-[#0b8ea6]">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0b8ea6]/15 font-bold text-[#0b8ea6] sm:h-9 sm:w-9">
                       {(user.displayName || 'U').slice(0, 1).toUpperCase()}
                     </div>
                   )}
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-[#101522]">
+                    <p className="truncate text-xs font-semibold text-[#101522] sm:text-sm">
                       {user.displayName || user.email}
                     </p>
                     <p className="font-mono-code truncate text-[10px] uppercase tracking-[0.08em] text-[#0b8ea6]">
@@ -1380,26 +1477,46 @@ export function ResponseMessenger() {
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  title="Sign out"
-                  aria-label="Sign out"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/75 bg-white/45 text-[#5f6878] transition hover:bg-white/80 hover:text-[#101522]"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowSecurityModal(true)}
+                    title="E2E Keys & Backup Passphrase"
+                    aria-label="E2E Keys & Backup Passphrase"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/75 bg-white/45 text-[#0b8ea6] transition hover:bg-white/80 md:hidden"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    title="Sign out"
+                    aria-label="Sign out"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/75 bg-white/45 text-[#5f6878] transition hover:bg-white/80 hover:text-[#101522]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-3">
+              <div className="max-h-[175px] flex-1 overflow-y-auto p-2.5 sm:p-3 md:max-h-none">
                 {isOwner ? (
                   <div className="space-y-2">
-                    <p className="font-mono-code px-2 py-1 text-[10px] uppercase tracking-[0.12em] text-[#5f6878]">
-                      Encrypted Threads ({threads.length})
-                    </p>
+                    <div className="flex items-center justify-between px-1.5 py-0.5">
+                      <p className="font-mono-code text-[10px] uppercase tracking-[0.12em] text-[#5f6878]">
+                        Threads ({threads.length})
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void ensureThreadAndKey()}
+                        className="rounded-full border border-[#0b8ea6]/30 bg-[#0b8ea6]/10 px-2.5 py-0.5 text-[10px] font-semibold text-[#0b8ea6] transition hover:bg-[#0b8ea6]/20"
+                      >
+                        + Self Test
+                      </button>
+                    </div>
                     {threads.length === 0 ? (
-                      <div className="rounded-2xl border border-white/60 bg-white/35 p-4 text-xs leading-relaxed text-[#5f6878]">
-                        No incoming messages yet. Your public E2E encryption key is live for visitors.
+                      <div className="rounded-xl border border-white/60 bg-white/35 p-3 text-xs leading-relaxed text-[#5f6878]">
+                        No visitor threads yet — type a message or tap the mic below to test E2E chat yourself.
                       </div>
                     ) : (
                       threads.map((t) => {
@@ -1409,7 +1526,7 @@ export function ResponseMessenger() {
                             key={t.id}
                             type="button"
                             onClick={() => setOwnerSelectedThreadId(t.id)}
-                            className={`flex w-full items-center gap-3 rounded-2xl border px-3 py-2.5 text-left transition ${
+                            className={`flex w-full items-center gap-3 rounded-2xl border px-3 py-2 text-left transition ${
                               isSelected
                                 ? 'border-white bg-white/70 shadow-sm'
                                 : 'border-transparent bg-white/25 hover:bg-white/45'
@@ -1419,10 +1536,10 @@ export function ResponseMessenger() {
                               <img
                                 src={t.visitorPhoto}
                                 alt={t.visitorName}
-                                className="h-10 w-10 shrink-0 rounded-full border border-white/80 object-cover"
+                                className="h-9 w-9 shrink-0 rounded-full border border-white/80 object-cover"
                               />
                             ) : (
-                              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#6f52d9]/15 text-sm font-bold text-[#6f52d9]">
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#6f52d9]/15 text-sm font-bold text-[#6f52d9]">
                                 {t.visitorName.slice(0, 1).toUpperCase()}
                               </div>
                             )}
@@ -1450,63 +1567,65 @@ export function ResponseMessenger() {
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-2.5">
-                    <p className="font-mono-code px-2 py-1 text-[10px] uppercase tracking-[0.12em] text-[#5f6878]">
+                  <div className="space-y-2">
+                    <p className="font-mono-code px-1.5 py-0.5 text-[10px] uppercase tracking-[0.12em] text-[#5f6878]">
                       Choose Mode
                     </p>
-                    {(['professional', 'personal'] as ChannelType[]).map((chan) => {
-                      const thread = threads.find((t) => t.id === `${user.uid}_${chan}`);
-                      const isSelected = activeChannel === chan;
-                      const unread = thread?.unreadByVisitor ?? 0;
-                      return (
-                        <button
-                          key={chan}
-                          type="button"
-                          onClick={() => setActiveChannel(chan)}
-                          className={`flex w-full items-start gap-3 rounded-2xl border p-3.5 text-left transition ${
-                            isSelected
-                              ? 'border-white bg-white/75 shadow-sm'
-                              : 'border-white/40 bg-white/25 hover:bg-white/45'
-                          }`}
-                        >
-                          <div
-                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                              chan === 'professional'
-                                ? 'bg-[#0b8ea6]/15 text-[#0b8ea6]'
-                                : 'bg-[#6f52d9]/15 text-[#6f52d9]'
+                    <div className="grid grid-cols-2 gap-2 md:grid-cols-1">
+                      {(['professional', 'personal'] as ChannelType[]).map((chan) => {
+                        const thread = threads.find((t) => t.id === `${user.uid}_${chan}`);
+                        const isSelected = activeChannel === chan;
+                        const unread = thread?.unreadByVisitor ?? 0;
+                        return (
+                          <button
+                            key={chan}
+                            type="button"
+                            onClick={() => setActiveChannel(chan)}
+                            className={`flex w-full items-start gap-2.5 rounded-2xl border p-2.5 text-left transition sm:p-3.5 ${
+                              isSelected
+                                ? 'border-white bg-white/75 shadow-sm'
+                                : 'border-white/40 bg-white/25 hover:bg-white/45'
                             }`}
                           >
-                            {chan === 'professional' ? (
-                              <Briefcase className="h-4 w-4" />
-                            ) : (
-                              <Heart className="h-4 w-4" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-sm font-semibold capitalize text-[#101522]">
-                                {chan}
-                              </span>
-                              {unread > 0 && (
-                                <span className="rounded-full bg-[#0b8ea6] px-2 py-0.5 text-[10px] font-bold text-white">
-                                  {unread}
-                                </span>
+                            <div
+                              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10 ${
+                                chan === 'professional'
+                                  ? 'bg-[#0b8ea6]/15 text-[#0b8ea6]'
+                                  : 'bg-[#6f52d9]/15 text-[#6f52d9]'
+                              }`}
+                            >
+                              {chan === 'professional' ? (
+                                <Briefcase className="h-4 w-4" />
+                              ) : (
+                                <Heart className="h-4 w-4" />
                               )}
                             </div>
-                            <p className="mt-1 text-xs leading-snug text-[#5f6878]">
-                              {chan === 'professional'
-                                ? 'Projects, AI work & hiring'
-                                : 'Direct personal conversation'}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="truncate text-xs font-semibold capitalize text-[#101522] sm:text-sm">
+                                  {chan}
+                                </span>
+                                {unread > 0 && (
+                                  <span className="rounded-full bg-[#0b8ea6] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                    {unread}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 hidden text-xs leading-snug text-[#5f6878] md:block">
+                                {chan === 'professional'
+                                  ? 'Projects, AI work & hiring'
+                                  : 'Direct personal conversation'}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
 
-              <div className="border-t border-white/55 p-3">
+              <div className="hidden border-t border-white/55 p-3 md:block">
                 <button
                   type="button"
                   onClick={() => setShowSecurityModal(true)}
@@ -1519,10 +1638,10 @@ export function ResponseMessenger() {
             </aside>
 
             {/* Right Conversation Area */}
-            <div className="flex min-h-[540px] flex-col bg-white/20">
+            <div className="flex h-[430px] flex-col bg-white/20 sm:h-[480px] md:h-full md:min-h-0">
               {/* Chat Header */}
-              <header className="flex items-center justify-between gap-3 border-b border-white/55 bg-white/35 px-5 py-3.5 backdrop-blur-md">
-                <div className="flex min-w-0 items-center gap-3">
+              <header className="flex items-center justify-between gap-3 border-b border-white/55 bg-white/35 px-4 py-2.5 backdrop-blur-md sm:px-5 sm:py-3.5">
+                <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
                   <img
                     src={
                       isOwner && activeThread?.visitorPhoto
@@ -1530,15 +1649,15 @@ export function ResponseMessenger() {
                         : PROFILE.portraitUrl
                     }
                     alt={peerTitle}
-                    className="h-10 w-10 shrink-0 rounded-full border border-white/85 object-cover object-top"
+                    className="h-9 w-9 shrink-0 rounded-full border border-white/85 object-cover object-top sm:h-10 sm:w-10"
                   />
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <h3 className="font-display truncate text-base font-bold text-[#101522]">
+                      <h3 className="font-display truncate text-sm font-bold text-[#101522] sm:text-base">
                         {peerTitle}
                       </h3>
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] ${
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] ${
                           (activeThread?.channel ?? activeChannel) === 'professional'
                             ? 'bg-[#0b8ea6]/15 text-[#0b8ea6]'
                             : 'bg-[#6f52d9]/15 text-[#6f52d9]'
@@ -1548,7 +1667,7 @@ export function ResponseMessenger() {
                       </span>
                     </div>
                     <p
-                      className={`truncate text-xs ${
+                      className={`truncate text-[11px] sm:text-xs ${
                         peerIsTyping
                           ? 'font-semibold text-[#0b8ea6]'
                           : 'text-[#5f6878]'
@@ -1563,7 +1682,7 @@ export function ResponseMessenger() {
                   type="button"
                   onClick={() => setShowSecurityModal(true)}
                   title="Verify End-to-End Encryption"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/75 bg-white/55 px-3 py-1.5 text-[11px] font-semibold text-[#101522] transition hover:bg-white/85"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/75 bg-white/55 px-2.5 py-1.5 text-[11px] font-semibold text-[#101522] transition hover:bg-white/85 sm:px-3"
                 >
                   <Lock className="h-3 w-3 text-[#0b8ea6]" />
                   <span className="hidden sm:inline">Verified E2E</span>
@@ -1645,7 +1764,7 @@ export function ResponseMessenger() {
               {/* Scrollable Messages Viewport */}
               <div
                 ref={messagesScrollRef}
-                className="flex-1 space-y-3 overflow-y-auto px-4 py-5 sm:px-6"
+                className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-5 sm:px-6"
               >
                 <div className="mx-auto mb-3 max-w-md rounded-xl border border-white/75 bg-white/55 px-4 py-2 text-center text-[11px] leading-relaxed text-[#5f6878] shadow-xs backdrop-blur-sm">
                   <Lock className="mr-1 inline h-3 w-3 text-[#0b8ea6]" />
@@ -1653,14 +1772,14 @@ export function ResponseMessenger() {
                 </div>
 
                 {decryptedMessages.length === 0 ? (
-                  <div className="flex h-52 flex-col items-center justify-center text-center">
+                  <div className="flex h-44 flex-col items-center justify-center text-center sm:h-52">
                     <p className="font-display text-base font-semibold text-[#101522]">
                       {isOwner && !activeThread
-                        ? 'Select a thread on the left'
+                        ? 'Your E2E Messenger is Ready'
                         : `Start your ${activeThread?.channel ?? activeChannel} conversation`}
                     </p>
                     <p className="mt-1 max-w-sm text-xs text-[#5f6878]">
-                      Send an encrypted text, attach a compressed photo, or record a voice note — just like WhatsApp.
+                      Send an encrypted text, attach a compressed photo, or tap the purple mic to record a voice note — just like WhatsApp.
                     </p>
                   </div>
                 ) : (
@@ -1759,7 +1878,7 @@ export function ResponseMessenger() {
                           {/* Hover / Tap Actions */}
                           {!msg.deleted && !msg.decryptionError && (
                             <div
-                              className={`mt-1.5 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 ${
+                              className={`mt-1.5 flex items-center gap-1 opacity-85 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 ${
                                 isMine ? 'justify-end' : 'justify-start'
                               }`}
                             >
@@ -1882,12 +2001,12 @@ export function ResponseMessenger() {
               )}
 
               {/* Composer Bar */}
-              <footer className="border-t border-white/60 bg-white/40 px-4 py-3 backdrop-blur-md">
+              <footer className="border-t border-white/60 bg-white/40 px-2.5 py-2.5 backdrop-blur-md sm:px-4 sm:py-3">
                 {recording ? (
-                  <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/90 px-4 py-2.5">
-                    <div className="flex items-center gap-2.5 text-sm font-semibold text-rose-700">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50/90 px-3 py-2 sm:px-4 sm:py-2.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-rose-700 sm:text-sm">
                       <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-600" />
-                      <span>Recording encrypted voice note…</span>
+                      <span>Recording…</span>
                       <span className="font-mono-code text-xs">
                         {formatDuration(recordSeconds)} / {formatDuration(MAX_VOICE_SECONDS)}
                       </span>
@@ -1903,7 +2022,7 @@ export function ResponseMessenger() {
                       <button
                         type="button"
                         onClick={() => stopRecordingInternal(true)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b8ea6] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#09778b]"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b8ea6] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#09778b]"
                       >
                         <Square className="h-3 w-3 fill-current" />
                         Send Note
@@ -1911,7 +2030,7 @@ export function ResponseMessenger() {
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-end gap-2">
+                  <div className="flex items-center gap-1.5 sm:gap-2">
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -1921,19 +2040,21 @@ export function ResponseMessenger() {
                     />
                     <button
                       type="button"
+                      disabled={composerLocked}
                       onClick={() => setShowEmojiPicker((prev) => !prev)}
                       aria-label="Emoji picker"
                       title="Insert emoji"
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/75 bg-white/55 text-[#5f6878] transition hover:bg-white/85 hover:text-[#101522]"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/75 bg-white/55 text-[#5f6878] transition hover:bg-white/85 hover:text-[#101522] disabled:opacity-50 sm:h-10 sm:w-10"
                     >
                       <Smile className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
+                      disabled={composerLocked}
                       onClick={() => fileInputRef.current?.click()}
                       aria-label="Attach photo"
                       title="Send encrypted photo"
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/75 bg-white/55 text-[#5f6878] transition hover:bg-white/85 hover:text-[#101522]"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/75 bg-white/55 text-[#5f6878] transition hover:bg-white/85 hover:text-[#101522] disabled:opacity-50 sm:h-10 sm:w-10"
                     >
                       <ImageIcon className="h-4 w-4" />
                     </button>
@@ -1943,33 +2064,33 @@ export function ResponseMessenger() {
                       value={composerText}
                       onChange={(e) => handleComposerChange(e.target.value)}
                       onKeyDown={handleKeyDown}
-                      disabled={sending || (isOwner && !activeThread)}
+                      disabled={composerLocked}
                       placeholder={
-                        isOwner && !activeThread
-                          ? 'Select a visitor thread to reply…'
-                          : `Message Ashutosh (${activeThread?.channel ?? activeChannel})…`
+                        activeThread
+                          ? 'Type a message…'
+                          : 'Type a test message…'
                       }
-                      className="max-h-28 min-h-[40px] flex-1 resize-none rounded-2xl border border-white/80 bg-white/70 px-4 py-2.5 text-sm text-[#101522] placeholder-[#5f6878] outline-none focus:border-[#0b8ea6]"
+                      className="max-h-24 min-h-[38px] flex-1 resize-none rounded-2xl border border-white/80 bg-white/75 px-3.5 py-2 text-sm leading-5 text-[#101522] placeholder-[#5f6878] outline-none focus:border-[#0b8ea6] disabled:opacity-50 sm:min-h-[40px] sm:px-4"
                     />
 
                     {composerText.trim() || pendingPhoto ? (
                       <button
                         type="button"
-                        disabled={sending}
+                        disabled={composerLocked}
                         onClick={() => void handleSendText()}
                         aria-label="Send encrypted message"
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0b8ea6] text-white shadow-sm transition hover:bg-[#09778b] disabled:opacity-50"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0b8ea6] text-white shadow-sm transition hover:bg-[#09778b] disabled:opacity-50 sm:h-10 sm:w-10"
                       >
                         <Send className="h-4 w-4" />
                       </button>
                     ) : (
                       <button
                         type="button"
-                        disabled={sending || (isOwner && !activeThread)}
+                        disabled={composerLocked}
                         onClick={() => void handleStartRecording()}
                         aria-label="Record encrypted voice note"
                         title="Record encrypted voice message"
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#6f52d9] text-white shadow-sm transition hover:bg-[#5c40c4] disabled:opacity-50"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#6f52d9] text-white shadow-sm transition hover:bg-[#5c40c4] disabled:opacity-50 sm:h-10 sm:w-10"
                       >
                         <Mic className="h-4 w-4" />
                       </button>
