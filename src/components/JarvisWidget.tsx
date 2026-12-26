@@ -41,35 +41,76 @@ export function JarvisWidget({ isOpen, onToggle, onClose }: JarvisWidgetProps) {
   const [loaded, setLoaded] = useState(false);
   const [hovered, setHovered] = useState(false);
 
-  // Smooth 8D pointer parallax tilt + cursor-tracking eyes
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0, ex: 0, ey: 0 });
+  const bodyTiltRef = useRef<HTMLDivElement | null>(null);
+  const eyesRef = useRef<HTMLDivElement | null>(null);
+  const mouthRef = useRef<HTMLDivElement | null>(null);
+  const centerRef = useRef<{ cx: number; cy: number }>({ cx: 0, cy: 0 });
+
+  const updateCenter = useCallback(() => {
+    const el = rigRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    centerRef.current = {
+      cx: rect.left + rect.width / 2,
+      cy: rect.top + rect.height / 2,
+    };
+  }, []);
+
+  useEffect(() => {
+    updateCenter();
+  }, [botPos, updateCenter]);
 
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!window.matchMedia('(pointer: fine)').matches) return;
 
-    const onMouseMove = (e: MouseEvent) => {
-      const el = rigRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const dx = e.clientX - cx;
-      const dy = e.clientY - cy;
+    updateCenter();
+    let rafId = 0;
+    let mouseX = 0;
+    let mouseY = 0;
+
+    const applyTilt = () => {
+      rafId = 0;
+      const { cx, cy } = centerRef.current;
+      if (cx === 0 && cy === 0) return;
+      const dx = mouseX - cx;
+      const dy = mouseY - cy;
       const dist = Math.max(1, Math.hypot(dx, dy));
       const normX = dx / Math.max(220, dist);
       const normY = dy / Math.max(220, dist);
 
-      setTilt({
-        rx: Math.max(-14, Math.min(14, -normY * 14)),
-        ry: Math.max(-18, Math.min(18, normX * 18)),
-        ex: Math.max(-3.2, Math.min(3.2, normX * 3.2)),
-        ey: Math.max(-2.2, Math.min(2.2, normY * 2.2)),
-      });
+      const rx = Math.max(-14, Math.min(14, -normY * 14));
+      const ry = Math.max(-18, Math.min(18, normX * 18));
+      const ex = Math.max(-3.2, Math.min(3.2, normX * 3.2));
+      const ey = Math.max(-2.2, Math.min(2.2, normY * 2.2));
+
+      if (bodyTiltRef.current) {
+        bodyTiltRef.current.style.transform = `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+      }
+      if (eyesRef.current) {
+        eyesRef.current.style.transform = `translate3d(${(ex * 0.55).toFixed(2)}px, ${(ey * 0.55).toFixed(2)}px, 0)`;
+      }
+      if (mouthRef.current) {
+        mouthRef.current.style.transform = `translate3d(${(ex * 0.35).toFixed(2)}px, ${(ey * 0.35).toFixed(2)}px, 0)`;
+      }
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      mouseX = e.clientX;
+      mouseY = e.clientY;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(applyTilt);
+      }
     };
 
     window.addEventListener('mousemove', onMouseMove, { passive: true });
-    return () => window.removeEventListener('mousemove', onMouseMove);
-  }, []);
+    window.addEventListener('resize', updateCenter, { passive: true });
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('resize', updateCenter);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [updateCenter]);
 
   const clampAnchor = useCallback((right: number, bottom: number) => {
     const margin = 10;
@@ -283,10 +324,8 @@ export function JarvisWidget({ isOpen, onToggle, onClose }: JarvisWidgetProps) {
         />
 
         <div
+          ref={bodyTiltRef}
           className="cutebot-float-body"
-          style={{
-            transform: `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
-          }}
         >
           {/* 8D Micro Orbital Halos */}
           <div className="cutebot-halo-1" aria-hidden="true" />
@@ -329,10 +368,8 @@ export function JarvisWidget({ isOpen, onToggle, onClose }: JarvisWidgetProps) {
 
               {/* Starry Cursor-Tracking Eyes */}
               <div
-                className="flex items-center gap-[5px] transition-transform duration-100"
-                style={{
-                  transform: `translate(${tilt.ex * 0.55}px, ${tilt.ey * 0.55}px)`,
-                }}
+                ref={eyesRef}
+                className="flex items-center gap-[5px]"
               >
                 {hovered || isOpen ? (
                   <>
@@ -357,10 +394,8 @@ export function JarvisWidget({ isOpen, onToggle, onClose }: JarvisWidgetProps) {
 
               {/* Rosy Blushing Cheeks + Cute Tiny Smile / Voice Pulse */}
               <div
-                className="mt-[1.5px] flex w-[21px] items-center justify-between transition-transform duration-100"
-                style={{
-                  transform: `translate(${tilt.ex * 0.35}px, ${tilt.ey * 0.35}px)`,
-                }}
+                ref={mouthRef}
+                className="mt-[1.5px] flex w-[21px] items-center justify-between"
               >
                 <span className="h-[2.5px] w-[4px] rounded-full bg-rose-400/90 shadow-[0_0_4px_rgba(251,113,133,0.75)]" />
                 {isOpen ? (

@@ -6,39 +6,61 @@ interface HeroSectionProps {
 }
 
 export function HeroSection({ onOpenJarvis }: HeroSectionProps) {
+  const headerRef = useRef<HTMLElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
+    const header = headerRef.current;
     const card = cardRef.current;
-    if (!card) return;
+    if (!header || !card) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const finePointer = window.matchMedia('(pointer: fine)').matches;
     if (reduced || !finePointer) return;
 
-    const handleMove = (e: MouseEvent) => {
+    let rafId = 0;
+    let lastX = 0;
+    let lastY = 0;
+
+    const applyTilt = () => {
+      rafId = 0;
       const rect = card.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
-      const dx = (e.clientX - cx) / rect.width;
-      const dy = (e.clientY - cy) / rect.height;
-      card.style.transform = `perspective(900px) rotateY(${dx * 6}deg) rotateX(${-dy * 6}deg)`;
+      const dx = Math.max(-1, Math.min(1, (lastX - cx) / rect.width));
+      const dy = Math.max(-1, Math.min(1, (lastY - cy) / rect.height));
+      card.style.transform = `perspective(900px) rotateY(${(dx * 6).toFixed(2)}deg) rotateX(${(-dy * 6).toFixed(2)}deg)`;
+    };
+
+    const handleMove = (e: MouseEvent) => {
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(applyTilt);
+      }
     };
 
     const handleLeave = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       card.style.transform = 'perspective(900px) rotateY(0deg) rotateX(0deg)';
     };
 
-    document.addEventListener('mousemove', handleMove);
-    card.addEventListener('mouseleave', handleLeave);
+    header.addEventListener('mousemove', handleMove, { passive: true });
+    header.addEventListener('mouseleave', handleLeave);
     return () => {
-      document.removeEventListener('mousemove', handleMove);
-      card.removeEventListener('mouseleave', handleLeave);
+      header.removeEventListener('mousemove', handleMove);
+      header.removeEventListener('mouseleave', handleLeave);
+      if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, []);
 
   return (
     <header
+      ref={headerRef}
       id="top"
       className="relative z-2 mx-auto flex min-h-screen max-w-[1100px] items-center px-5 pt-28 pb-16 sm:px-8"
     >
@@ -109,10 +131,11 @@ export function HeroSection({ onOpenJarvis }: HeroSectionProps) {
               <img
                 src={PROFILE.portraitUrl}
                 alt="Portrait of Ashutosh Singh"
+                decoding="async"
+                fetchPriority="high"
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
                 className="h-full w-full object-cover object-top"
-                style={{ filter: 'saturate(1.08) contrast(1.05)' }}
               />
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center bg-slate-100 text-slate-900">

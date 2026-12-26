@@ -1,9 +1,9 @@
-import djpsImg from '../assets/images/project_djps_portal_1798115825003.jpg';
-import dostifyImg from '../assets/images/project_dostify_campus_1798115821995.jpg';
-import faceImg from '../assets/images/project_face_recognition_1798115822081.jpg';
-import fluxImg from '../assets/images/project_flux_hub_1798115821235.jpg';
-import jarvisImg from '../assets/images/project_jarvis_ai_1798115821130.jpg';
-import novaImg from '../assets/images/project_nova_gesture_1798115821561.jpg';
+import djpsImg from '../assets/images/djps_live.jpg';
+import dostifyImg from '../assets/images/dostify_live.jpg';
+import faceImg from '../assets/images/face_live.jpg';
+import fluxImg from '../assets/images/flux_live.jpg';
+import jarvisImg from '../assets/images/jarvis_live.jpg';
+import novaImg from '../assets/images/nova_live.jpg';
 
 export type ProjectCategory = 'all' | 'ai-vision' | 'web-campus';
 

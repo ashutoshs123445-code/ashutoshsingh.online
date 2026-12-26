@@ -104,11 +104,13 @@ export function ProjectModal({ project, onClose }: ProjectModalProps) {
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
-              <div className="overflow-hidden rounded-2xl border border-white/70 md:col-span-6">
-                <iframe
-                  title={`${project.title} detail preview`}
-                  src={project.liveUrl}
-                  className="h-72 w-full border-0 bg-white md:h-full"
+              <div className="overflow-hidden rounded-2xl border border-white/70 bg-slate-900 md:col-span-6">
+                <img
+                  src={project.image}
+                  alt={project.imageAlt}
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className="h-72 w-full object-cover object-top md:h-full"
                 />
               </div>
               <div className="flex flex-col justify-between md:col-span-6">

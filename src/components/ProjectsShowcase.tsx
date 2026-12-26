@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   PROJECTS,
   type ProjectCategory,
@@ -22,70 +22,32 @@ function LiveSiteThumbnail({
   project: ProjectItem;
   onClick: () => void;
 }) {
-  const boxRef = useRef<HTMLButtonElement | null>(null);
-  const [scale, setScale] = useState(0.36);
-  const [iframeReady, setIframeReady] = useState(false);
-  const [fallbackFailed, setFallbackFailed] = useState(false);
-
-  useEffect(() => {
-    const el = boxRef.current;
-    if (!el) return;
-    const updateScale = () => {
-      const width = el.clientWidth;
-      if (width > 0) {
-        setScale(width / 1280);
-      }
-    };
-    updateScale();
-    const observer = new ResizeObserver(updateScale);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  const [imgFailed, setImgFailed] = useState(false);
 
   return (
     <button
-      ref={boxRef}
       type="button"
       onClick={onClick}
       aria-label={`Open live preview for ${project.title}`}
-      className="relative mb-5 block aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-white/70 bg-slate-900 text-left cursor-pointer"
+      className="group relative mb-5 block aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-white/70 bg-slate-900 text-left cursor-pointer"
     >
-      {/* Fallback layer while live site loads */}
-      {!fallbackFailed ? (
+      {!imgFailed ? (
         <img
           src={project.image}
           alt={project.imageAlt}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => setFallbackFailed(true)}
-          className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${
-            iframeReady ? 'opacity-0' : 'opacity-100'
-          }`}
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover object-top transition-transform duration-300 ease-out group-hover:scale-[1.02]"
         />
       ) : (
-        <div className="absolute inset-0 flex items-center justify-center bg-slate-900 text-xs font-semibold text-slate-300">
+        <div className="flex h-full w-full items-center justify-center bg-slate-900 text-xs font-semibold text-slate-300">
           {project.title}
         </div>
       )}
 
-      {/* Live Website Viewport Capture */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute top-0 left-0 h-[720px] w-[1280px] origin-top-left"
-        style={{ transform: `scale(${scale})` }}
-      >
-        <iframe
-          title={`${project.title} live website thumbnail`}
-          src={project.liveUrl}
-          loading="lazy"
-          sandbox="allow-scripts allow-same-origin allow-forms"
-          tabIndex={-1}
-          onLoad={() => setIframeReady(true)}
-          className="h-[720px] w-[1280px] border-0 bg-white"
-        />
-      </div>
-
-      {/* Subtle hover overlay */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/35 via-transparent to-transparent opacity-60 transition-opacity hover:opacity-20" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/35 via-transparent to-transparent opacity-50 transition-opacity duration-200 group-hover:opacity-20" />
     </button>
   );
 }
